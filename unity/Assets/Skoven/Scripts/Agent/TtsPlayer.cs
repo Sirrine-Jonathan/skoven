@@ -1,133 +1,188 @@
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Networking;
 using Skoven.Network;
 
 namespace Skoven.Agent
 {
     /// <summary>
-    /// Text-to-speech player — converts AI speech messages to audio.
+    /// Host Kokoro-82M TTS Audio Player for Meta Quest.
     ///
-    /// Prototype implementation uses Unity's built-in text-to-speech
-    /// (Android TTS via AndroidJavaClass). For Quest production, replace
-    /// with a proper TTS solution such as:
-    ///   - Meta Voice SDK TTS
-    ///   - ElevenLabs API (audio streamed from companion app)
-    ///   - Azure Cognitive Services TTS
+    /// Downloads single-RIFF multi-sentence WAV audio from the Mac companion server
+    /// (`GET /api/audio/:id` or `POST /api/tts`) via `UnityWebRequestMultimedia.GetAudioClip`
+    /// and plays it through a Unity `AudioSource`.
     ///
-    /// High-priority messages interrupt the current speech.
+    /// Drives `AgentOrb.AudioAmplitude` in real time so the central Orb's Speaking state
+    /// (violet/blue core) pulses in sync with the spoken voice.
     /// </summary>
     public class TtsPlayer : MonoBehaviour
     {
+        [Header("Dependencies")]
+        public WebSocketClient wsClient;
+        public AgentOrb agentOrb;
+
         [Header("Settings")]
         public float speechVolume = 1.0f;
-        public bool enabled = true;
+        public bool ttsEnabled = true;
 
-        private readonly Queue<(string text, bool highPriority)> _queue = new();
+        public bool IsSpeaking => _speaking || (_audioSource != null && _audioSource.isPlaying);
+        public float CurrentAmplitude { get; private set; }
+
+        private AudioSource _audioSource;
+        private readonly Queue<SpeechMessage> _queue = new();
         private bool _speaking;
+        private Coroutine _playCoroutine;
+        private readonly float[] _sampleWindow = new float[256];
 
-        private AndroidJavaObject _tts;
-
-        // ── Unity lifecycle ────────────────────────────────────────────────
-
-        private void Start()
+        private void Awake()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            InitAndroidTts();
-#endif
+            if (wsClient == null)
+                wsClient = FindFirstObjectByType<WebSocketClient>();
+            if (agentOrb == null)
+                agentOrb = FindFirstObjectByType<AgentOrb>();
+
+            _audioSource = GetComponent<AudioSource>();
+            if (_audioSource == null)
+                _audioSource = gameObject.AddComponent<AudioSource>();
+
+            _audioSource.spatialBlend = 0f; // 2D crisp head-relative voice
+            _audioSource.playOnAwake = false;
+            _audioSource.volume = speechVolume;
         }
 
         private void Update()
         {
-            if (!_speaking && _queue.Count > 0)
+            if (_audioSource != null && _audioSource.isPlaying)
             {
-                var (text, _) = _queue.Dequeue();
-                Speak(text);
-            }
-        }
-
-        private void OnDestroy()
-        {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            _tts?.Call("shutdown");
-#endif
-        }
-
-        // ── Public API ─────────────────────────────────────────────────────
-
-        public void OnSpeech(SpeechMessage msg)
-        {
-            if (!enabled) return;
-
-            if (msg.priority == "high")
-            {
-                // Clear queue and interrupt current speech
-                _queue.Clear();
-                Stop();
-                Speak(msg.text);
+                _audioSource.GetOutputData(_sampleWindow, 0);
+                float sumSq = 0f;
+                for (int i = 0; i < _sampleWindow.Length; i++)
+                {
+                    float s = _sampleWindow[i];
+                    sumSq += s * s;
+                }
+                CurrentAmplitude = Mathf.Sqrt(sumSq / _sampleWindow.Length);
+                if (agentOrb != null)
+                {
+                    agentOrb.AudioAmplitude = CurrentAmplitude;
+                }
             }
             else
             {
-                _queue.Enqueue((msg.text, false));
+                CurrentAmplitude = 0f;
+                if (agentOrb != null)
+                {
+                    agentOrb.AudioAmplitude = 0f;
+                }
+            }
+
+            if (!_speaking && _queue.Count > 0)
+            {
+                SpeechMessage next = _queue.Dequeue();
+                _playCoroutine = StartCoroutine(DownloadAndPlayRoutine(next));
+            }
+        }
+
+        public void OnSpeech(SpeechMessage msg)
+        {
+            if (!ttsEnabled || msg == null || string.IsNullOrEmpty(msg.text)) return;
+
+            if (msg.priority == "high")
+            {
+                _queue.Clear();
+                Stop();
+                _playCoroutine = StartCoroutine(DownloadAndPlayRoutine(msg));
+            }
+            else
+            {
+                _queue.Enqueue(msg);
             }
         }
 
         public void Stop()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
-            _tts?.Call("stop");
-#endif
+            if (_playCoroutine != null)
+            {
+                StopCoroutine(_playCoroutine);
+                _playCoroutine = null;
+            }
+            if (_audioSource != null && _audioSource.isPlaying)
+            {
+                _audioSource.Stop();
+            }
             _speaking = false;
+            CurrentAmplitude = 0f;
+            if (agentOrb != null)
+            {
+                agentOrb.AudioAmplitude = 0f;
+            }
         }
 
-        // ── TTS implementation ─────────────────────────────────────────────
-
-        private void Speak(string text)
+        private IEnumerator DownloadAndPlayRoutine(SpeechMessage msg)
         {
-            if (string.IsNullOrEmpty(text)) return;
             _speaking = true;
 
-#if UNITY_ANDROID && !UNITY_EDITOR
-            try
+            if (agentOrb != null)
             {
-                if (_tts != null)
+                agentOrb.SetState(AgentOrb.OrbState.Speaking);
+                agentOrb.SetAgentSubtitle(msg.text);
+            }
+
+            string baseUrl = wsClient != null ? wsClient.HttpBaseUrl : "http://127.0.0.1:8765";
+            string url = !string.IsNullOrEmpty(msg.audioUrl)
+                ? (msg.audioUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? msg.audioUrl
+                    : $"{baseUrl.TrimEnd('/')}/{msg.audioUrl.TrimStart('/')}")
+                : null;
+
+            AudioClip clip = null;
+
+            if (!string.IsNullOrEmpty(url))
+            {
+                using UnityWebRequest req = UnityWebRequestMultimedia.GetAudioClip(url, AudioType.WAV);
+                req.timeout = 15;
+                yield return req.SendWebRequest();
+
+                if (req.result == UnityWebRequest.Result.Success)
                 {
-                    // Android TextToSpeech.speak(CharSequence, int, Bundle, String)
-                    // Call the 3-arg legacy signature speak(String, int, HashMap) with null params to avoid Bundle reflection mismatch
-                    _tts.Call<int>("speak", text, 0 /* QUEUE_FLUSH */, (AndroidJavaObject)null);
+                    clip = DownloadHandlerAudioClip.GetContent(req);
+                }
+                else
+                {
+                    Debug.LogWarning($"[TtsPlayer] Failed to download TTS audio from {url}: {req.error}");
                 }
             }
-            catch (System.Exception ex)
+
+            if (clip != null && _audioSource != null)
             {
-                Debug.LogWarning($"[TTS] Android TTS speak failed (Quest might not have Google TTS engine installed): {ex.Message}");
+                _audioSource.clip = clip;
+                _audioSource.volume = speechVolume;
+                _audioSource.Play();
+                Debug.Log($"[TtsPlayer] Playing Kokoro TTS clip ({clip.length:F2}s, {clip.frequency}Hz): \"{msg.text}\"");
+
+                while (_audioSource != null && _audioSource.isPlaying)
+                {
+                    yield return null;
+                }
+
+                Destroy(clip);
             }
-            Invoke(nameof(OnSpeechComplete), EstimateDuration(text));
-#else
-            // Editor fallback: log to console
-            Debug.Log($"[TTS] {text}");
+            else
+            {
+                // Fallback wait so subtitle stays readable if audio couldn't be fetched
+                float est = Mathf.Max(1.5f, msg.text.Split(' ').Length * 0.30f);
+                yield return new WaitForSeconds(est);
+            }
+
             _speaking = false;
-#endif
-        }
+            _playCoroutine = null;
 
-        private void OnSpeechComplete() => _speaking = false;
-
-        private static float EstimateDuration(string text) =>
-            Mathf.Max(1.5f, text.Split(' ').Length * 0.35f);
-
-#if UNITY_ANDROID && !UNITY_EDITOR
-        private void InitAndroidTts()
-        {
-            try
+            if (_queue.Count == 0 && agentOrb != null && agentOrb.CurrentState == AgentOrb.OrbState.Speaking)
             {
-                using var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-                var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity");
-                _tts = new AndroidJavaObject("android.speech.tts.TextToSpeech", activity, null);
-            }
-            catch (System.Exception ex)
-            {
-                Debug.LogWarning($"[TTS] Failed to initialize Android TextToSpeech: {ex.Message}");
-                _tts = null;
+                agentOrb.SetState(AgentOrb.OrbState.Idle);
             }
         }
-#endif
     }
 }

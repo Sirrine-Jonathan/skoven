@@ -102,19 +102,44 @@ RESPONSE SCHEMA:
 // ── LLM Client ────────────────────────────────────────────────────────────────
 
 export class LLMClient {
-  private readonly providerId: ProviderID;
-  private readonly model: string;
+  private providerId: ProviderID;
+  private model: string;
+  private thinkingEffort = 0.5;
   private openaiClient: OpenAI | null = null;
   private anthropicClient: Anthropic | null = null;
 
   constructor() {
     this.providerId = (process.env["SKOVEN_LLM_PROVIDER"] ??
-      "openai") as ProviderID;
+      "ollama") as ProviderID;
     this.model =
       process.env["SKOVEN_LLM_MODEL"] ??
       resolveProviderConfig(this.providerId).defaultModel;
 
     this.initClient();
+  }
+
+  updateSettings(provider?: string, model?: string, thinkingEffort?: number): void {
+    if (provider && ["ollama", "anthropic", "openai", "openrouter", "custom"].includes(provider)) {
+      this.providerId = provider as ProviderID;
+    }
+    if (model && model.trim().length > 0) {
+      this.model = model.trim();
+    } else if (provider) {
+      this.model = resolveProviderConfig(this.providerId).defaultModel;
+    }
+    if (thinkingEffort !== undefined && thinkingEffort >= 0 && thinkingEffort <= 1) {
+      this.thinkingEffort = thinkingEffort;
+    }
+    this.openaiClient = null;
+    this.anthropicClient = null;
+    this.initClient();
+    console.log(
+      `[LLM] Updated settings: provider=${this.providerId}, model=${this.model}, effort=${this.thinkingEffort}`
+    );
+  }
+
+  getThinkingEffort(): number {
+    return this.thinkingEffort;
   }
 
   private initClient(): void {

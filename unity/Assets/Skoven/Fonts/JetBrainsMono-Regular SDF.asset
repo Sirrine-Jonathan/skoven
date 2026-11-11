@@ -103,7 +103,7 @@ MonoBehaviour:
     renderMode: 0
     includeFontFeatures: 0
   m_SourceFontFile: {fileID: 0}
-  m_SourceFontFilePath: /Users/jonathansirrine/dev/vr-games/skoven/unity/Assets/Skoven/Fonts/JetBrainsMono-Regular.ttf
+  m_SourceFontFilePath: /Users/jonathansirrine/douglas/workspace/vr-games/skoven/unity/Assets/Skoven/Fonts/JetBrainsMono-Regular.ttf
   m_AtlasPopulationMode: 1
   InternalDynamicOS: 0
   m_GlyphTable: []

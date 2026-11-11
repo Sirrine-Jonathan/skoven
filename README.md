@@ -58,11 +58,11 @@ adb reverse tcp:8765 tcp:8765
 
 ### 3. Put on Headset & Interact
 
-| Action | Control |
-|---|---|
-| **Speak to Orchestrator** | Hold **Right Controller Grip** or click **[🎙️ Push to Talk]** |
-| **Move / Reposition Panels** | Point laser ray with **Left Hand** and hold **Left Grip** to grab, move, and rotate; release to save |
-| **Click Buttons / Approvals** | Point laser ray and pull **Trigger** (or tap **A / X**) |
+| Action | Control | Feedback |
+|---|---|---|
+| **Speak to Orchestrator** | Hold **'A' Button** (Right Controller) | Chime on press, words stream to UI in real-time, chime on release, agent orb pulses |
+| **Move / Reposition Panels & Documents** | Point laser ray with **Left Hand** and hold **Left Grip** | Grab, move, and rotate cards in 3D AR/VR space; release to save |
+| **Click Buttons / Approvals** | Point laser ray and pull **Trigger** (or tap **X**) | Click interactive approval buttons, yes/no cards, or menu items |
 
 Full setup at [`docs/DEV-SETUP.md`](docs/DEV-SETUP.md).
 
@@ -77,6 +77,7 @@ Full setup at [`docs/DEV-SETUP.md`](docs/DEV-SETUP.md).
 | [`docs/PIPELINE-STATUS.md`](docs/PIPELINE-STATUS.md) | Current pipeline stage, gate decisions, risk register |
 | [`docs/ASSET-AND-LICENSE-REGISTER.md`](docs/ASSET-AND-LICENSE-REGISTER.md) | Asset sources, license status |
 | [`docs/DEV-SETUP.md`](docs/DEV-SETUP.md) | Full setup guide for companion app and Unity project |
+| [`VOICE-INTERFACE-AND-MVP-PLAN.md`](VOICE-INTERFACE-AND-MVP-PLAN.md) | Voice interface architecture, battle-tested lessons from scared-wizard, and MVP plan |
 | [`AGENTS.md`](AGENTS.md) | Build path, verification requirements, project conventions |
 
 ---

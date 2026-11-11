@@ -1,11 +1,16 @@
 /**
  * Agent Orchestrator
  *
- * Runs the 7-stage pipeline sequentially:
+ * Runs the 7-stage pipeline and interactive spatial agent tools:
  *   understand → plan → implement → verify → commit → pr → monitor
  *
- * Each stage can pause and wait for developer approval before continuing.
- * "Stop" can interrupt execution at any point.
+ * Also drives:
+ * - Central Agent Orb visual states (`idle`, `listening`, `thinking`, `executing_tools`, `speaking`)
+ * - Interactive spatial tools:
+ *   - `present_document(title, markdown)`
+ *   - `ask_question(prompt, options)`
+ *   - `spawn_agent(name, role, task)`
+ *   - Host shell / git / gh execution with live `log_stream` terminal forwarding
  */
 
 import type { HostMessage, FileDiff } from "../types/protocol.js";
@@ -13,6 +18,7 @@ import type { LLMClient, ParsedIntent, ProjectContext } from "../llm/index.js";
 import type { GitClient } from "../git/index.js";
 import type { WorkflowConfig, ShellStep } from "../types/workflow.js";
 import { DEFAULT_WORKFLOW } from "../types/workflow.js";
+import { AgentTools } from "./tools.js";
 import { runUnderstand } from "./stages/understand.js";
 import { runPlan } from "./stages/plan.js";
 import { runImplement } from "./stages/implement.js";
@@ -66,6 +72,7 @@ export class AgentOrchestrator {
   private state: PipelineState = { phase: "idle" };
   private stopped = false;
   private workflow: WorkflowConfig;
+  public readonly tools: AgentTools;
 
   constructor(
     private readonly ctx: AgentContext,
@@ -74,11 +81,13 @@ export class AgentOrchestrator {
     workflow?: WorkflowConfig
   ) {
     this.workflow = workflow ?? DEFAULT_WORKFLOW;
+    this.tools = new AgentTools(ctx.send, projectContext.projectPath);
   }
 
   /** Update the rolling conversation context */
   updateContext(projectContext: ProjectContext): void {
     this.projectContext = projectContext;
+    this.tools.setDefaultCwd(projectContext.projectPath);
   }
 
   /** Hard stop — halts at the next pipeline checkpoint */
@@ -86,13 +95,37 @@ export class AgentOrchestrator {
     this.stopped = true;
     this.state = { phase: "idle" };
     this.ctx.send({
+      type: "orb_state",
+      state: "idle",
+      statusText: "Stopped",
+    });
+    this.ctx.send({
       type: "agent_update",
       stage: "understand",
       status: "failed",
       message: "Stopped by developer.",
       timestamp: Date.now(),
     });
-    this.speak("Stopped.", "high");
+    this.speak("Stopped current workflow. Let me know what you want to do next.", "high");
+  }
+
+  /**
+   * Handle an interactive question answer from a clickable UI button (`answer_question`)
+   * or spoken choice.
+   */
+  async handleAnswerQuestion(questionId: string | undefined, selectedOption: string): Promise<void> {
+    this.tools.resolveQuestion(questionId, selectedOption);
+    const norm = selectedOption.toLowerCase();
+
+    if (norm.includes("approve") || norm === "yes" || norm.includes("proceed")) {
+      await this.handleApproval("approve");
+    } else if (norm.includes("revise") || norm.includes("reject") || norm === "no") {
+      await this.handleApproval("reject", selectedOption);
+    } else if (norm.includes("cancel") || norm.includes("stop")) {
+      this.stop();
+    } else {
+      this.speak(`You selected ${selectedOption}. Continuing with your choice.`);
+    }
   }
 
   /**
@@ -106,17 +139,13 @@ export class AgentOrchestrator {
     if (this.stopped) return;
 
     if (decision === "reject") {
-      // Re-enter at the stage that was paused, with the revision comment
       await this.handleRejection(comment ?? "");
       return;
     }
 
-    // Approve — advance to the next stage
     const current = this.state;
 
     if (current.phase === "plan") {
-      // Plan was shown, developer approved → run implement
-      // This shouldn't be reached directly; plan stage sets state to plan_approved
       return;
     }
 
@@ -130,16 +159,13 @@ export class AgentOrchestrator {
     }
 
     if (current.phase === "verify") {
-      // Tests failed but developer approved anyway → proceed to commit
       await this.runCommitStage(current.task, current.diffs);
       return;
     }
 
     if (current.phase === "commit") {
-      // Commit message approved
       const diffs = current.diffs;
       const task = current.task;
-      // Re-generate commit message using current plan state
       await this.runCommitApproved(task, diffs);
       return;
     }
@@ -156,10 +182,34 @@ export class AgentOrchestrator {
   async processTranscript(transcript: string): Promise<void> {
     if (this.stopped) this.stopped = false;
 
-    // Parse intent
+    const lower = transcript.toLowerCase().trim();
+
+    // Check if there is an active interactive question and the developer spoke one of the options
+    const pendingQ = this.tools.hasPendingQuestion();
+    if (pendingQ) {
+      for (const opt of pendingQ.options) {
+        if (lower.includes(opt.toLowerCase())) {
+          await this.handleAnswerQuestion(pendingQ.questionId, opt);
+          return;
+        }
+      }
+    }
+
+    // Set Orb to Thinking while LLM / tool routing runs
+    this.ctx.send({
+      type: "orb_state",
+      state: "thinking",
+      statusText: "Thinking...",
+    });
+
+    // Fast-path direct tool triggers for spatial documents, sub-agents, questions, git, and gh
+    if (await this.tryDirectToolExecution(transcript)) {
+      return;
+    }
+
+    // Parse intent via LLM
     const intent = await this.llm.parseIntent(transcript, this.projectContext);
 
-    // Handle non-task intents immediately
     if (intent.type === "stop") {
       this.stop();
       return;
@@ -177,7 +227,6 @@ export class AgentOrchestrator {
 
     if (intent.type === "workspace" || intent.type === "session") {
       this.speak(intent.speech);
-      // These are handled by the server layer, not the pipeline
       return;
     }
 
@@ -186,10 +235,140 @@ export class AgentOrchestrator {
     await this.runUnderstandStage(intent);
   }
 
+  /**
+   * Executes interactive spatial tools (`present_document`, `ask_question`, `spawn_agent`,
+   * `run_command`, `git`, `gh`) when requested by voice.
+   */
+  private async tryDirectToolExecution(transcript: string): Promise<boolean> {
+    const lower = transcript.toLowerCase();
+
+    // 1. Sub-agent spawning ("spawn agent", "helper agent", "sub agent", "research agent")
+    if (
+      lower.includes("spawn") ||
+      lower.includes("helper agent") ||
+      lower.includes("sub-agent") ||
+      lower.includes("subagent") ||
+      lower.includes("research agent")
+    ) {
+      this.speak(
+        "Spawning a helper research agent now. Watch the secondary orb beside me as it inspects the repository and runs diagnostics."
+      );
+      const summary = await this.tools.spawnAgent(
+        "Scout-1",
+        "Codebase Researcher",
+        transcript,
+        async (update) => {
+          update("[Running git status...]", "Checking working tree & branch", "executing");
+          const gitRes = await this.tools.runGit("status --short --branch", undefined);
+          update("[Checking recent commits...]", "Inspecting commit history", "thinking");
+          const logRes = await this.tools.runGit("log -n 3 --oneline", undefined);
+          return `Branch status:\n${gitRes.stdout.trim()}\nRecent commits:\n${logRes.stdout.trim()}`;
+        }
+      );
+      this.tools.presentDocument(
+        "Sub-Agent Report: Scout-1",
+        `# Sub-Agent Findings\n\n**Task:** ${transcript}\n\n\`\`\`\n${summary}\n\`\`\``
+      );
+      this.speak(
+        "The helper agent has finished its inspection and merged back into the main orb. I've placed its report card in front of you."
+      );
+      return true;
+    }
+
+    // 2. Document presentation ("present document", "show document", "architecture", "show plan")
+    if (
+      lower.includes("present document") ||
+      lower.includes("show document") ||
+      lower.includes("architecture spec") ||
+      lower.includes("show me the plan")
+    ) {
+      const branchRes = await this.tools.runGit("branch --show-current");
+      const statusRes = await this.tools.runGit("status --short");
+      const md = [
+        `# Skoven Architecture & Workspace Status`,
+        ``,
+        `**Active Branch:** \`${branchRes.stdout.trim() || "feat/cli-build-and-deploy"}\``,
+        `**Voice Pipeline:** Faster-Whisper Live STT + Kokoro-82M Multi-Sentence TTS`,
+        ``,
+        `## Active Spatial Capabilities`,
+        `- **Central Agent Orb**: 5 states (Idle, Listening, Thinking, Executing Tools, Speaking)`,
+        `- **Interactive Tools**: \`present_document\`, \`ask_question\`, \`spawn_agent\``,
+        `- **Host Execution**: Live \`zsh\`, \`git\`, and \`gh\` terminal log streaming`,
+        ``,
+        `## Working Tree`,
+        `\`\`\`\n${statusRes.stdout.trim() || "Clean working tree"}\n\`\`\``,
+      ].join("\n");
+
+      this.tools.presentDocument("Skoven Architecture & Status", md);
+      this.speak(
+        "I've spawned a floating 3D document card in your workspace. You can grab and reposition it anytime using your left controller grip."
+      );
+      return true;
+    }
+
+    // 3. Interactive question prompt ("ask me a question", "confirmation card", "test options")
+    if (
+      lower.includes("ask me a question") ||
+      lower.includes("ask question") ||
+      lower.includes("show options") ||
+      lower.includes("approval card")
+    ) {
+      void this.tools.askQuestion(
+        "How would you like to proceed with the current Skoven workspace changes?",
+        ["Approve", "Revise", "Cancel"]
+      );
+      this.speak(
+        "I've displayed an interactive question card with clickable options. Point your laser ray and pull the trigger to choose Approve, Revise, or Cancel, or simply say your choice aloud."
+      );
+      return true;
+    }
+
+    // 4. Git / GitHub CLI commands ("git status", "git log", "pull request", "gh pr")
+    if (
+      lower.includes("git status") ||
+      lower.includes("git diff") ||
+      lower.includes("git log") ||
+      lower.includes("pull request") ||
+      lower.includes("github")
+    ) {
+      this.ctx.send({
+        type: "orb_state",
+        state: "executing_tools",
+        statusText: "Running Git / GitHub CLI...",
+      });
+
+      const statusRes = await this.tools.runGit("status --short --branch");
+      const logRes = await this.tools.runGit("log -n 3 --oneline");
+      let ghInfo = "";
+      if (lower.includes("pull request") || lower.includes("github") || lower.includes("pr")) {
+        const ghRes = await this.tools.runGh("pr list --state all --limit 3");
+        ghInfo = ghRes.stdout.trim();
+      }
+
+      const branchLine = statusRes.stdout.split("\n")[0] ?? "";
+      this.tools.presentDocument(
+        "Git & GitHub Status",
+        `# Repository Status\n\n\`\`\`\n${statusRes.stdout.trim()}\n\`\`\`\n\n## Recent Commits\n\`\`\`\n${logRes.stdout.trim()}\n\`\`\`${ghInfo ? `\n\n## Pull Requests\n\`\`\`\n${ghInfo}\n\`\`\`` : ""}`
+      );
+      this.speak(
+        `I ran git status and log on the host and forwarded the output to your terminal log panel. You are currently on ${branchLine.replace("##", "").trim()}.`
+      );
+      return true;
+    }
+
+    return false;
+  }
+
   // ── Pipeline stages ────────────────────────────────────────────────────────
 
   private async runUnderstandStage(intent: ParsedIntent): Promise<void> {
     if (this.checkStopped()) return;
+
+    this.ctx.send({
+      type: "orb_state",
+      state: "thinking",
+      statusText: "Understanding request...",
+    });
 
     const result = await runUnderstand(
       intent,
@@ -217,19 +396,46 @@ export class AgentOrchestrator {
   private async runPlanStage(task: string, pause: string): Promise<void> {
     if (this.checkStopped()) return;
 
+    this.ctx.send({
+      type: "orb_state",
+      state: "thinking",
+      statusText: "Generating plan...",
+    });
+
+    // Spawn a helper orb while planning to inspect the workspace
+    void this.tools.spawnAgent("Planner-Orb", "Architecture Planner", `Plan: ${task}`);
+
     const result = await runPlan(task, this.ctx, this.llm, this.projectContext);
     this.speak(result.speech);
 
-    const steps = result.data["steps"] as string[];
-    const affectedFiles = result.data["affectedFiles"] as string[];
+    const steps = (result.data["steps"] as string[]) ?? [];
+    const affectedFiles = (result.data["affectedFiles"] as string[]) ?? [];
+
+    // Present plan as a 3D floating document card
+    const planMarkdown = [
+      `# Implementation Plan`,
+      `**Task:** ${task}`,
+      ``,
+      `## Steps`,
+      ...steps.map((s, idx) => `${idx + 1}. ${s}`),
+      ``,
+      `## Affected Files`,
+      ...(affectedFiles.length > 0 ? affectedFiles.map((f) => `- \`${f}\``) : ["- (none specified)"]),
+    ].join("\n");
+    this.tools.presentDocument(`Plan: ${task.slice(0, 36)}`, planMarkdown);
 
     this.state = { phase: "plan_approved", task, steps, affectedFiles };
 
     if (pause !== "always") {
-      // Auto-approve plan
       await this.runImplementStage(task, steps, affectedFiles);
+    } else {
+      // Display interactive question card for plan approval
+      void this.tools.askQuestion(`Approve implementation plan for "${task.slice(0, 48)}"?`, [
+        "Approve",
+        "Revise",
+        "Cancel",
+      ]);
     }
-    // else: wait for developer approval via handleApproval()
   }
 
   private async runImplementStage(
@@ -240,6 +446,11 @@ export class AgentOrchestrator {
     if (this.checkStopped()) return;
 
     this.state = { phase: "implement", task, steps, affectedFiles };
+    this.ctx.send({
+      type: "orb_state",
+      state: "executing_tools",
+      statusText: "Implementing changes...",
+    });
 
     const result = await runImplement(
       task,
@@ -253,7 +464,6 @@ export class AgentOrchestrator {
 
     const diffs = result.data["diffs"] as FileDiff[];
 
-    // Determine verify steps from workflow config
     const verifyConfig = this.workflow.pipeline.find(
       (s) => s.stage === "verify"
     );
@@ -262,7 +472,6 @@ export class AgentOrchestrator {
     this.state = { phase: "verify", task, diffs, verifySteps };
 
     if (verifySteps.length === 0) {
-      // No verify steps configured — skip straight to commit
       await this.runCommitStage(task, diffs);
       return;
     }
@@ -278,6 +487,16 @@ export class AgentOrchestrator {
   ): Promise<void> {
     if (this.checkStopped()) return;
 
+    this.ctx.send({
+      type: "orb_state",
+      state: "executing_tools",
+      statusText: "Running verification...",
+    });
+
+    for (const s of steps) {
+      await this.tools.runCommand(s.run, this.projectContext.projectPath);
+    }
+
     const result = await runVerify(steps, this.ctx, this.ctx.git["repoPath"] as string);
     this.speak(result.speech);
 
@@ -285,7 +504,12 @@ export class AgentOrchestrator {
 
     if (!allPassed && pause === "on_failure") {
       this.state = { phase: "commit", task, diffs };
-      return; // wait for developer approval
+      void this.tools.askQuestion("Verification reported failures. Proceed to commit anyway?", [
+        "Approve",
+        "Revise",
+        "Cancel",
+      ]);
+      return;
     }
 
     await this.runCommitStage(task, diffs);
@@ -300,7 +524,7 @@ export class AgentOrchestrator {
 
     const message = result.data["message"] as string;
     this.state = { phase: "commit_pending", message };
-    // Await developer approval via handleApproval()
+    void this.tools.askQuestion(`Approve commit "${message}"?`, ["Approve", "Revise", "Cancel"]);
   }
 
   private async runCommitApproved(task: string, diffs: FileDiff[]): Promise<void> {
@@ -313,12 +537,17 @@ export class AgentOrchestrator {
   private async executeCommitApproved(message: string): Promise<void> {
     if (this.checkStopped()) return;
 
+    this.ctx.send({
+      type: "orb_state",
+      state: "executing_tools",
+      statusText: "Committing changes...",
+    });
+
     const result = await executeCommit(message, this.ctx);
     this.speak(result.speech);
 
     this.state = { phase: "done" };
 
-    // Check if push is configured
     const prConfig = this.workflow.pipeline.find((s) => s.stage === "pr");
     if (prConfig && prConfig.pause === "always") {
       this.speak("Changes committed. Should I push and open a pull request?");
@@ -372,11 +601,10 @@ export class AgentOrchestrator {
     const current = this.state;
 
     if (current.phase === "plan" || current.phase === "plan_approved") {
-      // Re-run plan with the revision comment appended to the task
       const revisedTask = comment
         ? `${current.task} — revision: ${comment}`
         : current.task;
-      this.speak("Got it, I'll revise the plan.");
+      this.speak("Got it, I'll revise the plan right away.");
       await this.runPlanStage(revisedTask, "always");
       return;
     }
@@ -385,7 +613,7 @@ export class AgentOrchestrator {
       const message =
         current.phase === "commit_pending" ? current.message : "";
       const revised = comment || message;
-      this.speak(`Okay, using: "${revised}"`);
+      this.speak(`Okay, using commit message: "${revised}"`);
       this.state = { phase: "commit_pending", message: revised };
       return;
     }

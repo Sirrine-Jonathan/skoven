@@ -81,11 +81,13 @@ UI sound design should be minimal — confirmation tones, soft error sounds, amb
 
 ## Imported assets (production record)
 
-_Nothing imported yet. Add entries here when assets are brought into the project._
-
 | Asset name | Source | Version / date | License | Notes | Verified by |
 |---|---|---|---|---|---|
-| — | — | — | — | — | — |
+| `chime_start.wav` | Procedurally synthesized (48 kHz 16-bit mono PCM) | 2026-11-11 | Owned (First-party) | Ascending two-tone PTT start chime (520Hz → 740Hz) | Engineering |
+| `chime_stop.wav` | Procedurally synthesized (48 kHz 16-bit mono PCM) | 2026-11-11 | Owned (First-party) | Descending two-tone PTT stop chime (740Hz → 540Hz) | Engineering |
+| `chime_error.wav` | Procedurally synthesized (48 kHz 16-bit mono PCM) | 2026-11-11 | Owned (First-party) | Dual-tone error chime (240Hz → 180Hz) | Engineering |
+| `Kokoro-82M` (Host TTS) | hexgrad / Kokoro | v1.0 | Apache 2.0 | Host-side multi-sentence neural TTS engine | Engineering |
+| `Faster-Whisper` (Host STT) | SYSTRAN | v1.x | MIT | Host-side real-time partial & final speech-to-text | Engineering |
 
 ---
 

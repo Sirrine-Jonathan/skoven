@@ -101,10 +101,24 @@ namespace Skoven.UI.Panels
             HideApprovalBar();
         }
 
+        /// Called while the developer is holding 'A' and speaking (500ms live partial STT)
+        public void OnPartialTranscript(PartialTranscriptMessage msg)
+        {
+            if (msg == null || string.IsNullOrEmpty(msg.text)) return;
+            if (statusTextMesh != null)
+            {
+                statusTextMesh.text = $"<b><color=#38F594>[You]:</color></b> {Sanitize(msg.text)}";
+            }
+        }
+
         /// Called when the companion app echoes a recognized transcript back
         public void OnTranscriptAck(TranscriptAckMessage msg)
         {
-            AddLine($"<color={developerColor}>You:</color> {Sanitize(msg.text)}");
+            AddLine($"<color={developerColor}>[You]:</color> {Sanitize(msg.text)}");
+            if (statusTextMesh != null)
+            {
+                statusTextMesh.text = $"<b><color={developerColor}>[You]:</color></b> {Sanitize(msg.text)}";
+            }
         }
 
         /// Called when the companion app sends speech for TTS / display
@@ -183,8 +197,8 @@ namespace Skoven.UI.Panels
             if (talkButtonText != null)
             {
                 talkButtonText.text = active
-                    ? "<b>Listening...</b> (Release Grip or Click to Stop)"
-                    : "<b>Push to Talk</b> (or Hold Right Grip)";
+                    ? "<b>Listening...</b> (Release 'A' Button to Send)"
+                    : "<b>Push to Talk</b> (Hold 'A' Button on Right Controller)";
             }
 
             if (talkButtonImage != null)

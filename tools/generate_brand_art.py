@@ -32,7 +32,7 @@ STORE_OUT_DIR = os.path.join(PROJECT_ROOT, "store_listing", "assets")
 UNITY_STORE_DIR = os.path.join(PROJECT_ROOT, "unity", "Assets", "Skoven", "Art", "Store")
 INTER_FONT = os.path.join(PROJECT_ROOT, "unity", "Assets", "Skoven", "Fonts", "Inter-Bold.ttf")
 MONO_FONT = os.path.join(PROJECT_ROOT, "unity", "Assets", "Skoven", "Fonts", "JetBrainsMono-Bold.ttf")
-TILE_SCRIPT = "/Users/jonathansirrine/dev/vr-games/.agents/skills/meta-spatialized-tile-icon/scripts/generate_spatialized_tile.py"
+TILE_SCRIPT = os.path.join(os.path.dirname(PROJECT_ROOT), ".agents", "skills", "meta-spatialized-tile-icon", "scripts", "generate_spatialized_tile.py")
 
 os.makedirs(SOURCE_DIR, exist_ok=True)
 os.makedirs(STORE_OUT_DIR, exist_ok=True)

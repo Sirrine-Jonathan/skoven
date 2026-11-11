@@ -5,13 +5,10 @@ using Skoven.Network;
 namespace Skoven.Voice
 {
     /// <summary>
-    /// Maps XR controller input to voice capture.
+    /// Maps XR controller input to Push-to-Talk voice capture.
     ///
-    /// Push-to-talk: right grip button held → capture.
-    /// Always-listening: VAD-driven (controlled by companion app / future update).
-    ///
-    /// Sends a typed QuestCommand message to the companion app for workspace
-    /// actions (stop, save, etc.) that don't go through the voice pipeline.
+    /// Push-to-Talk: Holding the 'A' button on the right controller
+    /// (`CommonUsages.primaryButton` on `XRNode.RightHand`).
     /// </summary>
     public class VoiceInputController : MonoBehaviour
     {
@@ -24,10 +21,17 @@ namespace Skoven.Voice
 
         public enum VoiceMode { PushToTalk, AlwaysListening }
 
-        private bool _gripWasPressed;
+        private bool _aButtonWasPressed;
         private InputDevice _rightController;
-
         private float _lastBindCheck;
+
+        private void Awake()
+        {
+            if (voiceCapture == null)
+                voiceCapture = FindFirstObjectByType<VoiceCapture>();
+            if (wsClient == null)
+                wsClient = FindFirstObjectByType<WebSocketClient>();
+        }
 
         private void Start()
         {
@@ -80,34 +84,55 @@ namespace Skoven.Voice
                 TryBindRightController();
             }
 
-            if (voiceMode != VoiceMode.PushToTalk) return;
+            if (voiceMode != VoiceMode.PushToTalk || voiceCapture == null) return;
 
-            bool gripPressed = ReadRightGrip();
+            bool aPressed = ReadRightAButtonPressed();
 
-            if (gripPressed && !_gripWasPressed)
+            if (aPressed && !_aButtonWasPressed)
             {
-                voiceCapture.StartCapture();
+                voiceCapture.OnPttDown();
             }
-            else if (!gripPressed && _gripWasPressed)
+            else if (!aPressed && _aButtonWasPressed)
             {
-                voiceCapture.StopCapture();
+                voiceCapture.OnPttUp();
             }
 
-            _gripWasPressed = gripPressed;
+            _aButtonWasPressed = aPressed;
         }
 
-        private bool ReadRightGrip()
+        private bool ReadRightAButtonPressed()
         {
-            if (!_rightController.isValid) return false;
-            if (_rightController.TryGetFeatureValue(CommonUsages.gripButton, out bool btn) && btn) return true;
-            if (_rightController.TryGetFeatureValue(CommonUsages.grip, out float val) && val > 0.45f) return true;
+            // 1. OpenXR primaryButton ('A' on Right Quest Touch Plus / Pro controller)
+            if (_rightController.isValid)
+            {
+                if (_rightController.TryGetFeatureValue(CommonUsages.primaryButton, out bool aBtn) && aBtn)
+                    return true;
+            }
+
+            // 2. Direct XRNode.RightHand check
+            InputDevice rightNode = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            if (rightNode.isValid && rightNode.TryGetFeatureValue(CommonUsages.primaryButton, out bool nodeABtn) && nodeABtn)
+            {
+                return true;
+            }
+
+            // 3. OVRInput fallback for 'A' button on right touch controller
+            if (OVRInput.Get(OVRInput.Button.One, OVRInput.Controller.RTouch) || OVRInput.Get(OVRInput.RawButton.A))
+            {
+                return true;
+            }
+
+#if UNITY_EDITOR
+            if (Input.GetKey(KeyCode.Space))
+                return true;
+#endif
             return false;
         }
 
         // ── Hard stop (called from hand menu "Stop" button) ────────────────
         public void SendStop()
         {
-            wsClient.Send("{\"type\":\"stop\"}");
+            wsClient?.Send("{\"type\":\"stop\"}");
         }
 
         /// <summary>
@@ -118,7 +143,7 @@ namespace Skoven.Voice
             string json = approved
                 ? "{\"type\":\"approval\",\"decision\":\"approve\"}"
                 : "{\"type\":\"approval\",\"decision\":\"reject\"}";
-            wsClient.Send(json);
+            wsClient?.Send(json);
         }
     }
 }

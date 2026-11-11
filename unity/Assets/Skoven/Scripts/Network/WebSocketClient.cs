@@ -10,8 +10,9 @@ using UnityEngine;
 namespace Skoven.Network
 {
     /// <summary>
-    /// Manages the WebSocket connection to the companion app.
-    /// Thread-safe: messages are queued and dispatched on the Unity main thread.
+    /// Manages the WebSocket connection to the companion app on port 8765.
+    /// Supports both USB reverse tethering (127.0.0.1:8765) and Wi-Fi (192.168.1.x:8765).
+    /// Exposes `HttpBaseUrl` for HTTP endpoints (`/api/stt`, `/api/tts`, `/api/audio/:id`).
     /// </summary>
     public class WebSocketClient : MonoBehaviour
     {
@@ -26,6 +27,8 @@ namespace Skoven.Network
         public event Action OnDisconnected;
 
         public bool IsConnected => _ws?.State == WebSocketState.Open;
+        public string ActiveHost { get; private set; } = "127.0.0.1";
+        public string HttpBaseUrl => $"http://{ActiveHost}:{port}";
 
         private ClientWebSocket _ws;
         private CancellationTokenSource _cts;
@@ -90,7 +93,8 @@ namespace Skoven.Network
                             await _ws.ConnectAsync(uri, connectCts.Token);
                         }
 
-                        Debug.Log($"[Skoven] Connected successfully to {uri}");
+                        ActiveHost = host;
+                        Debug.Log($"[Skoven] Connected successfully to {uri} (HttpBaseUrl={HttpBaseUrl})");
                         _reconnecting = false;
                         _incomingQueue.Enqueue("{\"_meta\":\"connected\"}");
                         OnConnected?.Invoke();
@@ -115,7 +119,14 @@ namespace Skoven.Network
                 }
 
                 _reconnecting = true;
-                await Task.Delay(TimeSpan.FromSeconds(reconnectDelaySec), _cts.Token);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(reconnectDelaySec), _cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
             }
         }
 

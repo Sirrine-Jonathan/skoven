@@ -395,7 +395,8 @@ namespace Skoven.XR
             {
                 if (_xrDevice.TryGetFeatureValue(CommonUsages.triggerButton, out bool btn) && btn) return true;
                 if (_xrDevice.TryGetFeatureValue(CommonUsages.trigger, out float val) && val > 0.4f) return true;
-                if (_xrDevice.TryGetFeatureValue(CommonUsages.primaryButton, out bool pBtn) && pBtn) return true;
+                // On Left hand, 'X' (primaryButton) can also click; on Right hand, 'A' is dedicated to Push-to-Talk
+                if (hand == HandType.Left && _xrDevice.TryGetFeatureValue(CommonUsages.primaryButton, out bool pBtn) && pBtn) return true;
             }
             return false;
         }

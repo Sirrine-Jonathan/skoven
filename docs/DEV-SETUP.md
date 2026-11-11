@@ -92,21 +92,24 @@ npm start
 
 ## In-VR Controls & Interaction
 
-Skoven implements 6DOF controller tracking and laser pointer interaction aligned with the studio's `meta-quest-controller-input` skill:
+Skoven implements 6DOF controller tracking, floating agent orb visualization, and laser pointer interaction aligned with the studio's `meta-quest-controller-input` skill:
 
 | Action | Control | Visual / Audio Feedback |
 |---|---|---|
-| **Speak to Orchestrator** | Hold **Right Controller Grip** | On-screen Talk button turns red with pulsing recording dot (`🔴 Listening...`); audio streams in real-time to Whisper |
-| **Talk Button (Click)** | Point laser ray at **[🎙️ Push to Talk]** & pull **Trigger** | Toggles voice capture with click chime and haptic pulse |
-| **Reposition Panels** | Point laser ray at any panel & hold **Left Controller Grip** | Grabs panel; move & rotate freely in 3D AR space; release to place (automatically saves layout to PlayerPrefs) |
-| **Click Buttons / Approvals** | Point laser ray at button & pull **Trigger** (or tap **A / X**) | Button scales up `1.035×` on hover (emerald beam); button presses with tactile haptic impulse (`0.85f`) and procedural click chime |
+| **Speak to Orchestrator** | Hold **'A' Button** (Right Controller) | `chime_start.wav` on press, words stream in real-time to subtitle panel, agent orb glows green; `chime_stop.wav` on release (with 140ms trailing padding), orb transitions to amber thinking orbits |
+| **Reposition Panels & Documents** | Point laser ray at any panel/card & hold **Left Controller Grip** | Grabs panel; move & rotate freely in 3D AR/VR space; release to place (automatically saves layout to PlayerPrefs) |
+| **Click Buttons / Approvals** | Point laser ray at button & pull **Trigger** (or tap **X**) | Button scales up `1.035×` on hover (emerald beam); button presses with tactile haptic impulse (`0.85f`) and procedural click chime |
 | **Laser Beams** | Point with either hand | Left Pointer: Teal/Cyan (`#4ED4E0`); Right Pointer: Blue (`#4E80FF`); Hover: Emerald (`#4EC94E`) |
 
-### Connection Status Indicator
+### Agent Orb & Connection Status Indicator
 
-The header on the central **Skoven Orchestrator** panel displays live connectivity:
-- `● Connected to Host` (Green): WebSocket connected to companion app; voice requests will process.
-- `○ Offline (Companion port 8765)` (Red): Companion server is not running or unreachable. If you attempt to speak while offline, an in-VR banner alerts you to run `npm start`.
+The central **Agent Orb** and menu header display live state:
+- **Orb - Soft Cyan Pulse**: Connected to host, idle and ready.
+- **Orb - Bright Green Glow**: Listening to developer speech ('A' button held).
+- **Orb - Amber Orbit Rings**: Thinking / running LLM inference / tool planning.
+- **Orb - Magenta Pulse**: Executing tools (shell command, git operations, file edits).
+- **Orb - Violet / Blue Wave**: Speaking agent response (synced with Kokoro TTS audio).
+- **Orb - Red Glow / Error Chime**: Offline or connection error. Alerts you to start the companion server on your host machine.
 
 ---
 
