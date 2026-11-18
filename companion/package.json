@@ -4,7 +4,7 @@
   "description": "Skoven companion app — host-side agent orchestrator and WebSocket bridge for the Meta Quest VR app",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && cp src/speech/speech_worker.py dist/speech/speech_worker.py",
     "start": "node dist/index.js",
     "dev": "ts-node --esm src/index.ts",
     "dev:watch": "ts-node-dev --respawn --transpile-only src/index.ts",

@@ -79,35 +79,37 @@ Remaining Stage 3 work:
 
 ## Stage 4 — Prototype the largest risk
 
-**Status: Not started**
+**Status: In Progress — Architecture unblocked by `scared-wizard` validation**
+
+See [`VOICE-INTERFACE-AND-MVP-PLAN.md`](../VOICE-INTERFACE-AND-MVP-PLAN.md) for full battle-tested patterns.
 
 **Largest risks (in order):**
-1. Voice → agent → code change → diff displayed at acceptable latency
-2. Code diff legibility in VR at comfortable reading distance
-3. Developer trust and willingness to use voice for real tasks
+1. Voice round-trip latency & speech continuity (**Retired**: validated in `scared-wizard` using host Faster-Whisper + Kokoro-82M TTS)
+2. Interactive agent tool feedback (Agent Orb states, sub-agent delegation, and terminal log stream)
+3. Developer trust and interactive spatial approvals (`present_document`, `ask_question`)
 
 **Prototype scope (minimum testable slice):**
-- Unity 6 project, Meta XR SDK, OpenXR backend
-- Quest mic → STT (host-side, streamed over local WebSocket)
-- Host companion app (Electron or Node.js server): receives transcript, calls LLM, runs a simple agent (implement a code change in a test repo), returns diff
-- Diff Viewer panel + Chat/AI panel in VR — no other panels required for prototype
-- One workspace environment (Void)
-- Push-to-talk only
-- Test with a real Git repository, real LLM API calls, real code changes
+- Unity 6 project, Meta XR SDK, OpenXR backend (FloorLevel, controller profiles enabled)
+- Push-to-talk on 'A' button with start/stop/error chimes, trailing 140ms padding, and 450ms anti-bounce gate
+- Real-time live speech-to-text streaming into Quest subtitle box
+- Floating 3D Agent Orb entity with state-driven color/pulse feedback and Kokoro-82M spoken responses
+- Host agent runner with shell access, GitHub access (`gh` CLI), file editing, and terminal log forwarding
+- Sub-agent helper orbs with status & thought bubbles
+- Dynamic planning document cards (`present_document`) and interactive question dialogs (`ask_question`)
 
 **Acceptance criteria:**
-- A working developer, using their own real project, makes a successful voice-driven code change and reviews the diff in VR — without leaving the headset
-- Voice → first AI response (plan or clarification): P80 < 3 seconds
-- Voice → diff displayed: P80 < 30 seconds for a small change
-- 3 out of 5 developer test participants say they would use this for real work
-- Diff panel legibility: all 5 test participants can read a 50-line diff without leaning or squinting
+- A working developer, using their own real project, makes a successful voice-driven code change and reviews the plan/diff in VR — without leaving the headset
+- Voice → live text streaming appears within 500ms of speaking
+- Voice → full spoken response with matching subtitles (no multi-sentence audio cutoff)
+- Developer can inspect live terminal output from the wrist menu and approve/reject actions with clickable 3D cards
+- Diff and document card legibility: comfortable reading at 0.8–1.5m distance in seated AR/VR
 
 **Evidence required:**
-- Screen recording + OVR Metrics Tool capture of 5 developer sessions
-- Latency log: STT time, LLM time, agent execution time, total round trip
-- Session notes from each participant: friction points, trust moments, desired changes
+- Screen recording of developer voice session executing a real coding task
+- Latency log: partial STT time, tool execution time, TTS synthesis time, total round trip
+- Session notes: responsiveness, orb state clarity, tool execution accuracy
 
-**Gate decision: Not started**
+**Gate decision: In Progress**
 
 ---
 

@@ -15,6 +15,8 @@ export type QuestMessage =
   | QuestAudioChunk
   | QuestTranscript
   | QuestApproval
+  | QuestAnswerQuestion
+  | QuestUpdateSettings
   | QuestCommand
   | QuestStop;
 
@@ -25,11 +27,12 @@ export interface QuestHandshake {
   projectPath?: string; // optional override; host uses default if absent
 }
 
-/** Raw PCM audio chunk (16 kHz, mono, 16-bit little-endian, base64-encoded). */
+/** Raw PCM or WAV audio chunk (16 kHz, mono, 16-bit little-endian, base64-encoded). */
 export interface QuestAudioChunk {
   type: "audio_chunk";
   data: string; // base64
-  isFinal: boolean; // true on PTT release — triggers STT flush
+  isFinal: boolean; // true on PTT release — triggers final STT & turn
+  isPartial?: boolean; // true during 500ms live streaming while holding 'A'
 }
 
 /**
@@ -48,6 +51,23 @@ export interface QuestApproval {
   comment?: string; // spoken revision comment on reject
 }
 
+/** User reply to an interactive `ask_question` prompt card. */
+export interface QuestAnswerQuestion {
+  type: "answer_question";
+  questionId: string;
+  selectedOption: string;
+}
+
+/** Updates LLM & voice settings from the Wrist/Hand Menu. */
+export interface QuestUpdateSettings {
+  type: "update_settings";
+  provider?: string;
+  model?: string;
+  thinkingEffort?: number;
+  voiceSpeed?: number;
+  voice?: string;
+}
+
 /** Explicit workspace / session commands that bypass the agent pipeline. */
 export interface QuestCommand {
   type: "command";
@@ -59,7 +79,8 @@ export interface QuestCommand {
     | "hide_panel"
     | "switch_environment"
     | "open_project"
-    | "switch_branch";
+    | "switch_branch"
+    | "run_shell";
   payload?: Record<string, string>;
 }
 
@@ -72,7 +93,9 @@ export interface QuestStop {
 
 export type HostMessage =
   | HostHandshakeAck
+  | HostPartialTranscript
   | HostTranscriptAck
+  | HostOrbState
   | HostAgentUpdate
   | HostPlanReady
   | HostDiffReady
@@ -82,7 +105,14 @@ export type HostMessage =
   | HostAgentComplete
   | HostAgentError
   | HostSessionState
-  | HostSpeech;
+  | HostSpeech
+  | HostPresentDocument
+  | HostAskQuestion
+  | HostSubAgentSpawn
+  | HostSubAgentUpdate
+  | HostSubAgentDismiss
+  | HostLogStream
+  | HostSettingsAck;
 
 /** Acknowledges the handshake and provides initial project context. */
 export interface HostHandshakeAck {
@@ -94,10 +124,23 @@ export interface HostHandshakeAck {
   status: "connected" | "no_project";
 }
 
-/** Echoes the recognized transcript back to the Quest for display. */
+/** Real-time live speech-to-text partial transcript streamed while holding 'A'. */
+export interface HostPartialTranscript {
+  type: "partial_transcript";
+  text: string;
+}
+
+/** Echoes the recognized final transcript back to the Quest for display. */
 export interface HostTranscriptAck {
   type: "transcript_ack";
   text: string;
+}
+
+/** Drives the Central 3D Agent Orb state and status text. */
+export interface HostOrbState {
+  type: "orb_state";
+  state: "idle" | "listening" | "thinking" | "executing_tools" | "speaking";
+  statusText?: string;
 }
 
 /** Live progress update as a pipeline stage runs. */
@@ -177,11 +220,68 @@ export interface HostSessionState {
   environment: WorkspaceEnvironment;
 }
 
-/** AI speech for the Quest to play via TTS. */
+/** AI speech for the Quest to play via Kokoro TTS audio stream. */
 export interface HostSpeech {
   type: "speech";
   text: string;
   priority: "normal" | "high"; // high interrupts current speech
+  audioUrl?: string; // e.g. "/api/audio/speech-123.wav"
+}
+
+/** 1. Spawning interactive planning documents in 3D space. */
+export interface HostPresentDocument {
+  type: "present_document";
+  docId: string;
+  title: string;
+  markdown: string;
+}
+
+/** 2. Interactive questions with clickable UI buttons. */
+export interface HostAskQuestion {
+  type: "ask_question";
+  questionId: string;
+  prompt: string;
+  options: string[]; // e.g. ["Approve", "Revise", "Cancel"]
+}
+
+/** 4. Sub-agent lifecycle — spawn helper orb. */
+export interface HostSubAgentSpawn {
+  type: "subagent_spawn";
+  agentId: string;
+  name: string;
+  role: string;
+  task?: string;
+}
+
+/** Sub-agent lifecycle — update status badge and thought bubble. */
+export interface HostSubAgentUpdate {
+  type: "subagent_update";
+  agentId: string;
+  statusText: string;
+  thoughtText?: string;
+  state: "thinking" | "executing" | "complete" | "failed";
+}
+
+/** Sub-agent lifecycle — merge back into main orb and dismiss. */
+export interface HostSubAgentDismiss {
+  type: "subagent_dismiss";
+  agentId: string;
+}
+
+/** 5. Terminal log forwarding — live stdout/stderr stream. */
+export interface HostLogStream {
+  type: "log_stream";
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+/** Settings confirmation sent back to Quest. */
+export interface HostSettingsAck {
+  type: "settings_ack";
+  provider: string;
+  model: string;
+  thinkingEffort: number;
+  voiceSpeed: number;
 }
 
 // ── Shared sub-types ─────────────────────────────────────────────────────────

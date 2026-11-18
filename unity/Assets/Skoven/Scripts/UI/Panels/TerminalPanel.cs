@@ -62,9 +62,21 @@ namespace Skoven.UI.Panels
 
         public void OnAgentUpdate(AgentUpdateMessage msg)
         {
-            // Only show verify-stage updates in terminal
             if (msg.stage != "verify") return;
             AddLine($"<color={promptColor}>[verify] {Sanitize(msg.message)}</color>");
+        }
+
+        public void OnLogStream(LogStreamMessage msg)
+        {
+            if (msg == null || string.IsNullOrEmpty(msg.text)) return;
+            string col = msg.stream == "stderr" ? errorColor : outputColor;
+            foreach (var rawLine in msg.text.Split('\n'))
+            {
+                string line = rawLine.TrimEnd('\r');
+                if (string.IsNullOrEmpty(line)) continue;
+                string lineColor = line.StartsWith("$ ") ? promptColor : col;
+                AddLine($"<color={lineColor}>{Sanitize(line)}</color>");
+            }
         }
 
         public void Clear()

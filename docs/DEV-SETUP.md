@@ -59,17 +59,27 @@ You should see:
 [Skoven] Connect your Quest to the same Wi-Fi network and use this machine's IP address.
 ```
 
-### 4. Find your machine's local IP
+### 4. Connect Quest to Companion
 
+There are two supported connection paths:
+
+#### Option A: USB Tethering (Recommended for Development)
+Zero network latency, no Wi-Fi guest isolation issues, and no firewall configuration required:
 ```bash
+adb -s 2G0YC1ZFCN01JN reverse tcp:8765 tcp:8765
+```
+The Quest app automatically connects to `ws://127.0.0.1:8765` over the USB cable.
+
+#### Option B: Wi-Fi (Untethered)
+```bash
+# Find your host machine's local IP:
 # macOS
 ipconfig getifaddr en0
 
 # Windows
 ipconfig | findstr "IPv4"
 ```
-
-Note this IP — you'll enter it in the Quest app's setup wizard (e.g., `192.168.1.42`).
+The Quest client automatically falls back to your host's local IP (e.g. `192.168.1.119:8765`) if `127.0.0.1` is unavailable.
 
 ### 5. Build for production
 
@@ -77,6 +87,29 @@ Note this IP — you'll enter it in the Quest app's setup wizard (e.g., `192.168
 npm run build
 npm start
 ```
+
+---
+
+## In-VR Controls & Interaction
+
+Skoven implements 6DOF controller tracking, floating agent orb visualization, and laser pointer interaction aligned with the studio's `meta-quest-controller-input` skill:
+
+| Action | Control | Visual / Audio Feedback |
+|---|---|---|
+| **Speak to Orchestrator** | Hold **'A' Button** (Right Controller) | `chime_start.wav` on press, words stream in real-time to subtitle panel, agent orb glows green; `chime_stop.wav` on release (with 140ms trailing padding), orb transitions to amber thinking orbits |
+| **Reposition Panels & Documents** | Point laser ray at any panel/card & hold **Left Controller Grip** | Grabs panel; move & rotate freely in 3D AR/VR space; release to place (automatically saves layout to PlayerPrefs) |
+| **Click Buttons / Approvals** | Point laser ray at button & pull **Trigger** (or tap **X**) | Button scales up `1.035×` on hover (emerald beam); button presses with tactile haptic impulse (`0.85f`) and procedural click chime |
+| **Laser Beams** | Point with either hand | Left Pointer: Teal/Cyan (`#4ED4E0`); Right Pointer: Blue (`#4E80FF`); Hover: Emerald (`#4EC94E`) |
+
+### Agent Orb & Connection Status Indicator
+
+The central **Agent Orb** and menu header display live state:
+- **Orb - Soft Cyan Pulse**: Connected to host, idle and ready.
+- **Orb - Bright Green Glow**: Listening to developer speech ('A' button held).
+- **Orb - Amber Orbit Rings**: Thinking / running LLM inference / tool planning.
+- **Orb - Magenta Pulse**: Executing tools (shell command, git operations, file edits).
+- **Orb - Violet / Blue Wave**: Speaking agent response (synced with Kokoro TTS audio).
+- **Orb - Red Glow / Error Chime**: Offline or connection error. Alerts you to start the companion server on your host machine.
 
 ---
 

@@ -14,9 +14,9 @@ _Status: Draft — architecture pending prototype validation_
 | Engine | Unity 6 LTS | Recommended — confirm at Stage 5 |
 | XR backend | OpenXR via Meta XR SDK (All-in-One) | Recommended — confirm at Stage 5 |
 | Render pipeline | Universal Render Pipeline (URP) | Recommended for Quest performance |
-| Passthrough | Not required at launch (productivity, not AR world-building) | Revisit post-launch |
+| Passthrough | Supported (Quest 3 color passthrough AR + immersive VR modes) | Decided |
 
-Skoven is a seated productivity environment, not a spatially-mapped AR experience. Passthrough is not needed for the core loop. The workspace is a purpose-built VR room, not an overlay on the physical world.
+Skoven supports both color passthrough AR (working with your physical desk, keyboard, and room visible) and purpose-built immersive VR environments. In AR mode, the central Agent Orb, documents, and tool menus float seamlessly in your real-world space.
 
 ---
 
@@ -46,41 +46,38 @@ This architecture keeps the Quest doing what it's good at (rendering, voice capt
 ## Voice pipeline
 
 ```
-Quest built-in mic
-  → Push-to-talk gate / Voice Activity Detector (VAD)
-  → Streaming STT (on-device Whisper or cloud)
-  → Transcript → host via WebSocket
-  → LLM intent parser (on host)
-  → Structured command / agent dispatch
-  → Agent execution
-  → Structured result (diff, log, status) → Quest via WebSocket
-  → Spatial UI update + voice confirmation
+Quest built-in mic (Hold 'A' button)
+  → Audio chime on press (`chime_start.wav`)
+  → In-flight samples polled every ~500ms → Host Faster-Whisper
+  → Live partial transcript streamed directly into Quest subtitle box
+  → Release 'A' button → 140ms trailing padding flushed
+  → Audio chime on release (`chime_stop.wav`) [anti-bounce drop if <450ms]
+  → Host agent execution (LLM reasoning, shell tools, file edits)
+  → Host Kokoro TTS generates full multi-sentence audio (single RIFF WAV)
+  → Quest plays spoken response via AudioSource + updates subtitles & agent orb
 ```
 
-### Microphone capture
+### Microphone capture & Push-to-Talk
 
-Unity `Microphone` API at 16 kHz mono. Push-to-talk default (right controller grip or dedicated button). Continuous VAD mode available in settings. Noise gate applied before STT submission.
+- **Primary Input**: Hold **'A' Button** (`CommonUsages.primaryButton` on Right Controller).
+- **Audio Chimes**: Instant auditory feedback:
+  - `chime_start.wav` on 'A' press (indicates mic opened).
+  - `chime_stop.wav` on 'A' release (indicates recording concluded).
+  - `chime_error.wav` on network error, mic failure, or STT rejection.
+- **Audio Padding**: 140ms trailing buffer captured after 'A' release before stopping the microphone to prevent clipping the final phonemes of a sentence.
+- **Anti-Bounce & Silence Gating**: Any recording under 450ms (accidental taps or speech dismissals) or with peak RMS < 0.015 is dropped silently without sending an empty turn to the agent.
 
-### Speech-to-Text
+### Speech-to-Text (STT)
 
-Two options to evaluate in Stage 4:
+- **Architecture**: **Host-side Faster-Whisper** (`faster-whisper-tiny` or `base` running on Mac CPU/MPS).
+- **Real-Time Live Streaming**: During recording, Unity polls available samples every ~500ms, encodes a partial WAV in memory, and posts to `/api/stt` (or streams over WebSocket). The Quest subtitle box displays `[You]: <words...>` in real time as the developer speaks.
+- **Why Host-side**: Running Whisper directly on Quest 3 competes with XR rendering for GPU/NPU compute, risking frame drops below the required 72 fps target.
 
-**Option A — On-device Whisper (Quest 3)**
-- Whisper Small via ONNX Runtime Unity binding or whisper.net.
-- Fully offline; no transcript leaves the device.
-- Prototype to measure real-time factor. Whisper Small targets ~real-time on Quest 3 NPU.
+### Text-to-Speech (TTS)
 
-**Option B — Host-side STT**
-- Audio streamed to companion app; STT runs on host CPU/GPU (faster, more accurate).
-- Adds one network hop but reduces Quest compute load.
-- Viable when host is on the same local network (low latency).
-
-**Option C — Cloud STT (OpenAI Whisper API, Google, Deepgram)**
-- Best accuracy; requires internet.
-- Adds ~100–400 ms network latency.
-- Fallback if neither on-device nor host-side meets accuracy targets.
-
-Recommendation: prototype host-side STT first (fastest path, no Quest compute risk), then evaluate on-device for offline/privacy use case.
+- **Architecture**: **Host-side Kokoro-82M TTS**.
+- **Horizon OS Constraint**: Meta Horizon OS does not have Google Mobile Services (GMS) or the Android TTS engine. Native Android `TextToSpeech` calls fail on Quest.
+- **Multi-Sentence WAV Synthesis**: Kokoro splits responses into sentences. To prevent audio clipping where Unity only plays the first sentence, all sentence sample buffers are concatenated in memory before writing **a single RIFF WAV header**. Unity downloads the full audio via `UnityWebRequestMultimedia.GetAudioClip` and plays it through an `AudioSource`.
 
 ### Intent parsing (LLM on host)
 
@@ -167,75 +164,54 @@ preferences:
 
 ## Host companion app
 
-The companion app runs on the developer's macOS or Windows machine. It:
-- Exposes a local WebSocket server the Quest connects to over Wi-Fi
-- Receives voice transcripts from the Quest; sends structured UI updates back
-- Runs the agent orchestrator and LLM calls
-- Has full access to the local file system and git repository
-- Executes shell commands in a sandboxed subprocess (configurable allowed commands)
+The companion app runs on the developer's macOS machine. It:
+- Exposes a local WebSocket server the Quest connects to over Wi-Fi or USB reverse tethering
+- Streams voice audio & transcripts from the Quest; sends structured UI and audio updates back
+- Runs the autonomous agent runtime and LLM calls
+- Has full access to the local file system and git repository (specifically `/Users/jonathansirrine/douglas/workspace/vr-games/*`)
+- Executes shell commands directly (`zsh`, `bash`, build tools, unity batchmode)
+- Has GitHub CLI access (`gh` CLI, `git`) for pull requests and issues
+- Provides tools for the agent to spawn 3D documents (`present_document`), ask interactive questions (`ask_question`), and delegate to sub-agents (`spawn_agent`)
 - Manages LLM API keys locally (never sent to Quest or stored on headset)
 
-### Security model
+### Security and permissions model
 
-- The companion app only accepts connections from the paired Quest device (device ID handshake on first connect).
-- Shell command execution is limited to a configurable allowlist. Destructive commands (force push, branch deletion, database drops) require explicit developer confirmation.
-- LLM API keys are stored in the OS keychain, not in config files.
-- No developer code or credentials are sent to any third party beyond the configured LLM API.
-
-### Companion app tech stack (recommendation)
-
-- **Electron** (macOS + Windows, single codebase) or native macOS app (Swift) for tighter OS integration.
-- WebSocket server: Node.js `ws` or Python `websockets`.
-- Git operations: `simple-git` (Node.js) or `GitPython`.
-- Shell execution: Node.js `child_process` or Python `subprocess` with allowlist enforcement.
-- LLM SDK: OpenAI Node.js SDK or Python SDK, with Anthropic and Ollama as switchable providers.
-
-Decision pending Stage 4 prototype: Electron is the fastest cross-platform path; evaluate native macOS if performance or OS integration requires it.
+- Local connection restricted to paired Quest device or localhost.
+- The agent has full terminal, git, and file editing tools required to act as an autonomous developer, working in tandem with the human developer in VR.
+- Interactive approval gates (`ask_question`) allow the developer to confirm major plans, destructive actions, or PR creations.
 
 ---
 
-## Spatial UI system
+## Spatial UI & Agent Visualization System
 
-### Panel architecture
+Instead of a cluttered desktop array of static 2D windows, Skoven centers on an interactive **Agent Orb Entity** and dynamic spatial tools:
 
-Each panel is a Unity `RenderTexture`-backed world-space canvas. Panels are:
-- Positioned in world space (not head-locked)
-- Grabbable and repositionable via hand tracking or controller
-- Scalable via pinch gesture
-- Individually dismissable and re-summoned by voice or hand menu
-- Layout persisted per developer profile
+### 1. The Central Agent Orb Entity
+A floating 3D orb placed comfortably in the user's field of view (~1.5m distance, eye level ~1.35m in seated AR/VR).
+- **Idle**: Gentle breathing pulsation in soft cyan.
+- **Listening**: Bright emerald core with expanding sound wave rings when 'A' is held.
+- **Thinking / Planning**: Amber orbit rings spinning around the core during LLM inference.
+- **Executing Tools**: Pulsing magenta/purple energy while running shell commands, builds, or git operations.
+- **Speaking**: Deep blue / violet core pulsing in sync with Kokoro audio playback amplitude.
 
-### Panel types
+### 2. Sub-Agent Helper Orbs
+When the primary agent delegates work to a helper agent (via `spawn_agent`):
+- A secondary, smaller helper orb smoothly emerges beside the primary orb.
+- **Status Bubble**: A floating billboard text card above the helper orb showing current activity (e.g., `[Running adb logcat...]` or `[Synthesizing diff...]`).
+- **Thought Bubble**: A translucent bubble displaying what the sub-agent is actively considering.
+- Upon task completion, the helper orb glides back into the primary orb and delivers its findings.
 
-| Panel | Content | Update trigger |
-|---|---|---|
-| **Chat / AI** | Conversation history, AI responses, transcripts | Every voice turn |
-| **Diff Viewer** | Syntax-highlighted code diff (unified or split view) | On implement stage output |
-| **Task Board** | Current task, pipeline stage progress, queued tasks | On task state change |
-| **Agent Log** | Step-by-step agent execution log, timestamps, errors | Streaming during execution |
-| **Terminal** | stdout/stderr from test runs, build output, shell commands | On verify stage output |
+### 3. Dynamic Interactive Spatial Cards
+Rather than permanent fixed windows, cards are summoned dynamically:
+- **Planning & Document Cards (`present_document`)**: Rendered in clean TextMeshPro markdown in world-space. Grabbable and repositionable with Left Grip.
+- **Interactive Question Cards (`ask_question`)**: Spawns when developer input is needed, presenting clickable buttons (e.g. `["Approve", "Revise", "Cancel"]`) selectable via laser pointer or voice.
+- **Subtitle Card**: Positioned beneath the primary orb, displaying real-time streaming transcripts of user speech and matching subtitles of agent speech.
 
-### Text rendering
-
-Code legibility is the primary constraint. Requirements:
-- Monospace font (JetBrains Mono or Fira Code — both OFL licensed)
-- Minimum 18pt equivalent at default panel distance (0.8–1.2 m)
-- Syntax highlighting via a lightweight shader-based approach (no heavy DOM/browser rendering)
-- High-contrast dark theme default; light theme option
-- Configurable font size (small / medium / large / extra-large)
-- Line length capped at ~80 characters per panel width to avoid horizontal scrolling
-
-Prototype test: can a developer read and understand a 50-line diff at a comfortable seated distance without leaning or squinting? This must pass before any other spatial UI work proceeds.
-
-### Hand menu
-
-A persistent radial menu attached to the non-dominant hand (left by default). Sections:
-- **Panels** — show/hide each panel
-- **Workspace** — switch environment, reset layout, save layout
-- **Session** — save, end session, settings
-- **Agent** — stop, pause, resume
-
-All hand menu actions are also available by voice.
+### 4. Wrist / Hand Menu
+A clean, non-intrusive menu anchored to the non-dominant controller/wrist with three submenus:
+- **Settings**: Switch LLM provider (Ollama / Anthropic / OpenAI), choose model, adjust thinking strength/effort slider, and set voice parameters.
+- **Controls**: Quick reference card explaining app controls ('A' button for PTT, ray + trigger for selection, left grip to reposition cards).
+- **Terminal / Log Forwarding**: Live stream of terminal stdout/stderr forwarding the exact terminal logs from the Mac host so the developer can watch compilation and build processes in real time.
 
 ---
 

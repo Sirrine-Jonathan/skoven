@@ -70,35 +70,41 @@ Target: **a developer has connected their project and issued their first success
 
 ---
 
-## Spatial workspace design
+## Spatial workspace & Agent design
 
-The developer sits (or stands) at the center of a configurable spatial workspace. Panels are arranged in the space around them and persist between sessions.
+The developer operates from a comfortable seated position in either **Color Passthrough AR** (seeing physical desk, hands, and room) or an immersive focused environment (Void / Studio).
 
-### Default panel layout
+### The Central Agent Orb & Dynamic Cards
+
+Instead of a rigid bank of permanent floating monitors, the experience centers around an **autonomous Agent Orb** and dynamic spatial tools:
 
 ```
-         [ Task Board ]
-              ↑
-[ Diff Viewer ]  [ Chat / AI ]  [ Agent Log ]
-              ↓
-         [ Terminal ]
+                  [ Agent Orb Entity ]
+             (States: Idle, Listen, Think, Speak)
+             [ Thought / Status Bubble for Sub-Agents ]
+                         ↓
+             [ Live Subtitle / Transcript Card ]
+                         ↓
+  [ Dynamic Artifact / Plan Card ]     [ Clickable Question Card ]
+      (summoned via tool)                 (Yes/No / Multi-choice)
 ```
 
-All panels:
-- Pinned to world space (don't follow head movement) for stable reading
-- Repositionable by grab-and-place (hand tracking or controller)
-- Resizable by pinch-scale
-- Individually dismissable and re-summoned by voice: _"Show the diff"_ / _"Hide the terminal"_
+- **Agent Orb Entity**:
+  - The visual focus in 3D space. Pulses gently while idle, glows emerald while listening ('A' held), spins amber orbit rings while thinking/planning, pulses magenta while executing tools, and pulses blue/violet in sync with spoken voice.
+- **Sub-Agent Helper Orbs**:
+  - When the orchestrator delegates to sub-agents, helper orbs appear alongside with status badges (e.g. `[Building APK...]`) and thought bubbles.
+- **Dynamic Artifact Cards (`present_document`)**:
+  - Pinned in world space when the agent shares plans, diffs, or architecture specs. Repositionable with Left Grip.
+- **Interactive Question Cards (`ask_question`)**:
+  - Clear clickable prompt buttons for approvals and choices, selectable via laser ray or voice.
+- **Hand Menu**:
+  - Anchored to the non-dominant wrist with **Settings** (model, provider, thinking strength), **Controls** (how-to guide), and **Terminal / Log Forwarding** (live stream of host shell stdout/stderr).
 
 ### Environments
 
-The developer chooses a background environment for their workspace — not for novelty, but for focus:
-- **Void** — neutral dark space, no background distractions (default)
-- **Studio** — minimal warm-lit room
-- **Exterior** — calm open-air setting (mountains, coast) for context switching from indoor work
-- Custom environments are a post-launch feature.
-
-Environments are static and low-detail. They are not the product. They are the room the developer works in.
+- **Color Passthrough AR (Default)** — work directly in your physical room, keeping sight of your desk, keyboard, or drink.
+- **Void** — neutral dark space, no background distractions.
+- **Studio** — minimal warm-lit room.
 
 ---
 
@@ -196,17 +202,23 @@ Workflow configuration is per-project and lives in the project repository alongs
 
 ## Minimum lovable release (MLR) scope
 
-- Full voice pipeline: speak → plan → implement → review → commit → push
-- Default 7-stage agent pipeline with configurable pause points
-- 5 spatial panels: Chat/AI, Diff Viewer, Task Board, Agent Log, Terminal
-- Panel repositioning, resize, and show/hide by voice and hand
-- 3 workspace environments: Void, Studio, Exterior
-- Project connection via companion app (macOS/Windows) to developer's local machine
-- Support for Git + any language the connected AI model supports
-- Push-to-talk and always-listening voice modes
-- Full captions; dyslexia-friendly font option; configurable text size
-- Session persistence and resume
-- Quest 3 primary; Quest 2 tested
+- **Two-Way Voice Pipeline**:
+  - Single button push-to-talk ('A' button) with audio chimes (`chime_start.wav`, `chime_stop.wav`, `chime_error.wav`).
+  - Real-time live speech-to-text streaming into subtitle box as words are spoken.
+  - 140ms trailing padding & 450ms anti-bounce gate to eliminate accidental or clipped turns.
+  - Host-side Kokoro-82M TTS generating full multi-sentence audio (single RIFF WAV) matching subtitles 100%.
+- **Spatial Agent Visualization**:
+  - Central 3D Agent Orb with state machine (Idle, Listening, Thinking, Executing, Speaking) and audio amplitude reaction.
+  - Sub-agent delegation with helper orbs, live status badges, and thought bubbles.
+  - Color Passthrough AR mode default + immersive Void / Studio environments.
+- **Dynamic Spatial Tools**:
+  - `present_document`: Spawns readable 3D markdown/plan cards in front of developer.
+  - `ask_question`: Presents interactive Yes/No or multiple-choice clickable cards.
+- **Wrist / Hand Menu**:
+  - Settings (provider, model, thinking strength), Controls (how-to guide), and live Terminal Log Forwarding (stdout/stderr).
+- **Host Agent Capabilities**:
+  - Full shell execution, GitHub access (`gh` CLI, `git`), and file system read/write in repository workspaces.
+- Quest 3 primary; Quest 2 tested.
 
 ---
 

@@ -1,150 +1,268 @@
+using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
-using UnityEngine.XR;
+using UnityEngine.UI;
+using Skoven.Network;
 
 namespace Skoven.UI
 {
     /// <summary>
-    /// Hand menu — a radial panel attached to the non-dominant (left) hand.
-    /// Activates when the developer turns their palm upward (wrist rotation check).
-    ///
-    /// The menu itself is built in the scene as a Canvas child of this GameObject.
-    /// Sections (exposed as child GameObjects):
-    ///   - PanelsSection    — show/hide individual panels
-    ///   - WorkspaceSection — environment, layout reset
-    ///   - SessionSection   — save, end session
-    ///   - AgentSection     — stop, pause, resume
-    ///
-    /// Button presses are wired via the Inspector to WorkspaceCommandHandler
-    /// and VoiceInputController.
+    /// Persistent Wrist / Hand Menu with three submenus:
+    /// 1. Settings: Switch LLM provider (Ollama / Anthropic / OpenAI), model name,
+    ///    thinking effort slider, and voice speed.
+    /// 2. Controls: Quick guide on operating the app ('A' to talk, left grip to grab/move cards,
+    ///    ray + trigger to click).
+    /// 3. Terminal Log Forwarding: Live streaming panel displaying stdout/stderr of host
+    ///    shell commands in real time.
     /// </summary>
     public class HandMenu : MonoBehaviour
     {
-        [Header("Settings")]
-        [Tooltip("Dot product threshold for palm-up detection (1 = straight up).")]
-        [Range(0f, 1f)]
-        public float palmUpThreshold = 0.7f;
+        [Header("Dependencies")]
+        public WebSocketClient wsClient;
+        public Transform leftHandAnchor;
 
-        [Tooltip("How long (seconds) the palm must be up before menu opens.")]
-        public float activationDelay = 0.3f;
+        [Header("Submenu Containers")]
+        public GameObject settingsSubmenu;
+        public GameObject controlsSubmenu;
+        public GameObject terminalLogSubmenu;
 
-        [Header("Menu Sections")]
-        public GameObject panelsSection;
-        public GameObject workspaceSection;
-        public GameObject sessionSection;
-        public GameObject agentSection;
+        [Header("Tab Buttons")]
+        public Button settingsTabButton;
+        public Button controlsTabButton;
+        public Button terminalTabButton;
 
-        private bool _menuVisible;
-        private float _palmUpTime;
-        private InputDevice _leftController;
-        private Transform _cameraTransform;
+        [Header("Settings UI")]
+        public Button providerCycleButton;
+        public TextMeshProUGUI providerValueText;
+        public Button modelCycleButton;
+        public TextMeshProUGUI modelValueText;
+        public Slider thinkingEffortSlider;
+        public Button effortMinusButton;
+        public Button effortPlusButton;
+        public TextMeshProUGUI thinkingEffortValueText;
+        public Slider voiceSpeedSlider;
+        public Button speedMinusButton;
+        public Button speedPlusButton;
+        public TextMeshProUGUI voiceSpeedValueText;
 
-        // ── Unity lifecycle ────────────────────────────────────────────────
+        [Header("Terminal Log Forwarding UI")]
+        public TextMeshProUGUI terminalLogText;
+        public Button runGitStatusButton;
+        public Button clearTerminalButton;
+
+        private readonly string[] _providers = { "ollama", "anthropic", "openai" };
+        private readonly Dictionary<string, string[]> _providerModels = new()
+        {
+            { "ollama", new[] { "qwen2.5-coder:7b", "qwen2.5:7b", "muse-glimmer:30b-mlx" } },
+            { "anthropic", new[] { "claude-sonnet-4-6", "claude-opus-4-6" } },
+            { "openai", new[] { "gpt-4o", "gpt-4o-mini" } }
+        };
+
+        private int _providerIndex;
+        private int _modelIndex;
+        private float _thinkingEffort = 0.5f;
+        private float _voiceSpeed = 1.0f;
+
+        private readonly List<string> _logLines = new();
+        private const int MaxLogLines = 36;
+
+        private void Awake()
+        {
+            if (wsClient == null)
+                wsClient = FindFirstObjectByType<WebSocketClient>();
+
+            if (settingsTabButton != null)
+                settingsTabButton.onClick.AddListener(ShowSettingsSubmenu);
+            if (controlsTabButton != null)
+                controlsTabButton.onClick.AddListener(ShowControlsSubmenu);
+            if (terminalTabButton != null)
+                terminalTabButton.onClick.AddListener(ShowTerminalLogSubmenu);
+
+            if (providerCycleButton != null)
+                providerCycleButton.onClick.AddListener(CycleProvider);
+            if (modelCycleButton != null)
+                modelCycleButton.onClick.AddListener(CycleModel);
+
+            if (effortMinusButton != null)
+                effortMinusButton.onClick.AddListener(() => AdjustThinkingEffort(-0.25f));
+            if (effortPlusButton != null)
+                effortPlusButton.onClick.AddListener(() => AdjustThinkingEffort(0.25f));
+            if (thinkingEffortSlider != null)
+                thinkingEffortSlider.onValueChanged.AddListener(OnThinkingEffortChanged);
+
+            if (speedMinusButton != null)
+                speedMinusButton.onClick.AddListener(() => AdjustVoiceSpeed(-0.1f));
+            if (speedPlusButton != null)
+                speedPlusButton.onClick.AddListener(() => AdjustVoiceSpeed(0.1f));
+            if (voiceSpeedSlider != null)
+                voiceSpeedSlider.onValueChanged.AddListener(OnVoiceSpeedChanged);
+
+            if (runGitStatusButton != null)
+                runGitStatusButton.onClick.AddListener(RequestGitStatus);
+            if (clearTerminalButton != null)
+                clearTerminalButton.onClick.AddListener(ClearTerminalLogs);
+        }
 
         private void Start()
         {
-            var devices = new System.Collections.Generic.List<InputDevice>();
-            InputDevices.GetDevicesWithCharacteristics(
-                InputDeviceCharacteristics.Left | InputDeviceCharacteristics.Controller,
-                devices
-            );
-            if (devices.Count > 0) _leftController = devices[0];
-
-            InputDevices.deviceConnected += OnDeviceConnected;
-
-            var cam = Camera.main;
-            _cameraTransform = cam != null ? cam.transform : transform;
-
-            SetMenuVisible(false);
+            RefreshSettingsLabels();
+            ShowSettingsSubmenu();
         }
 
-        private void OnDestroy()
+        // ── Submenu Switching ──────────────────────────────────────────────
+
+        public void ShowSettingsSubmenu()
         {
-            InputDevices.deviceConnected -= OnDeviceConnected;
+            if (settingsSubmenu != null) settingsSubmenu.SetActive(true);
+            if (controlsSubmenu != null) controlsSubmenu.SetActive(false);
+            if (terminalLogSubmenu != null) terminalLogSubmenu.SetActive(false);
         }
 
-        private void OnDeviceConnected(InputDevice device)
+        public void ShowControlsSubmenu()
         {
-            if ((device.characteristics & InputDeviceCharacteristics.Left) != 0 &&
-                (device.characteristics & InputDeviceCharacteristics.Controller) != 0)
-                _leftController = device;
+            if (settingsSubmenu != null) settingsSubmenu.SetActive(false);
+            if (controlsSubmenu != null) controlsSubmenu.SetActive(true);
+            if (terminalLogSubmenu != null) terminalLogSubmenu.SetActive(false);
         }
 
-        private void Update()
+        public void ShowTerminalLogSubmenu()
         {
-            UpdatePalmDetection();
-            if (_menuVisible) FaceCamera();
+            if (settingsSubmenu != null) settingsSubmenu.SetActive(false);
+            if (controlsSubmenu != null) controlsSubmenu.SetActive(false);
+            if (terminalLogSubmenu != null) terminalLogSubmenu.SetActive(true);
         }
 
-        // ── Palm-up detection ──────────────────────────────────────────────
+        // ── Settings Actions ───────────────────────────────────────────────
 
-        private void UpdatePalmDetection()
+        public void CycleProvider()
         {
-            bool palmUp = IsPalmUp();
+            _providerIndex = (_providerIndex + 1) % _providers.Length;
+            _modelIndex = 0;
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
 
-            if (palmUp)
+        public void CycleModel()
+        {
+            string currentProvider = _providers[_providerIndex];
+            string[] models = _providerModels[currentProvider];
+            _modelIndex = (_modelIndex + 1) % models.Length;
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
+
+        public void AdjustThinkingEffort(float delta)
+        {
+            _thinkingEffort = Mathf.Clamp01(_thinkingEffort + delta);
+            if (thinkingEffortSlider != null)
+                thinkingEffortSlider.SetValueWithoutNotify(_thinkingEffort);
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
+
+        private void OnThinkingEffortChanged(float val)
+        {
+            _thinkingEffort = Mathf.Clamp01(val);
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
+
+        public void AdjustVoiceSpeed(float delta)
+        {
+            _voiceSpeed = Mathf.Clamp(_voiceSpeed + delta, 0.7f, 1.5f);
+            if (voiceSpeedSlider != null)
+                voiceSpeedSlider.SetValueWithoutNotify(_voiceSpeed);
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
+
+        private void OnVoiceSpeedChanged(float val)
+        {
+            _voiceSpeed = Mathf.Clamp(val, 0.7f, 1.5f);
+            RefreshSettingsLabels();
+            SendSettingsToHost();
+        }
+
+        private void RefreshSettingsLabels()
+        {
+            string provider = _providers[_providerIndex];
+            string[] models = _providerModels[provider];
+            string model = models[_modelIndex % models.Length];
+
+            string displayProvider = provider switch
             {
-                _palmUpTime += Time.deltaTime;
-                if (_palmUpTime >= activationDelay && !_menuVisible)
-                    SetMenuVisible(true);
-            }
-            else
-            {
-                _palmUpTime = 0f;
-                if (_menuVisible)
-                    SetMenuVisible(false);
-            }
-        }
-
-        private bool IsPalmUp()
-        {
-            if (!_leftController.isValid) return false;
-
-            if (_leftController.TryGetFeatureValue(CommonUsages.deviceRotation, out var rotation))
-            {
-                // Palm normal points "up" when the wrist is rotated so the palm faces the sky
-                Vector3 palmNormal = rotation * Vector3.up;
-                float dot = Vector3.Dot(palmNormal, Vector3.up);
-                return dot > palmUpThreshold;
-            }
-            return false;
-        }
-
-        // ── Visibility ─────────────────────────────────────────────────────
-
-        private void SetMenuVisible(bool visible)
-        {
-            _menuVisible = visible;
-            if (panelsSection)    panelsSection.SetActive(visible);
-            if (workspaceSection) workspaceSection.SetActive(visible);
-            if (sessionSection)   sessionSection.SetActive(visible);
-            if (agentSection)     agentSection.SetActive(visible);
-        }
-
-        public void ShowSection(string section)
-        {
-            // Deactivate all, then activate the named section
-            SetMenuVisible(false);
-            var target = section.ToLowerInvariant() switch
-            {
-                "panels"    => panelsSection,
-                "workspace" => workspaceSection,
-                "session"   => sessionSection,
-                "agent"     => agentSection,
-                _           => null
+                "ollama" => "Ollama (Local)",
+                "anthropic" => "Anthropic",
+                "openai" => "OpenAI",
+                _ => provider
             };
-            if (target != null) target.SetActive(true);
-            _menuVisible = true;
+
+            if (providerValueText != null)
+                providerValueText.text = $"<b>Provider:</b> <color=#38BDF8>{displayProvider}</color>";
+            if (modelValueText != null)
+                modelValueText.text = $"<b>Model:</b> <color=#A5B4FC>{model}</color>";
+            if (thinkingEffortValueText != null)
+                thinkingEffortValueText.text = $"<b>Thinking Effort:</b> <color=#FBBF24>{Mathf.RoundToInt(_thinkingEffort * 100f)}%</color>";
+            if (voiceSpeedValueText != null)
+                voiceSpeedValueText.text = $"<b>Voice Speed:</b> <color=#34D399>{_voiceSpeed:F1}x</color>";
         }
 
-        // ── Billboard (face camera) ────────────────────────────────────────
-
-        private void FaceCamera()
+        private void SendSettingsToHost()
         {
-            if (_cameraTransform == null) return;
-            var dir = _cameraTransform.position - transform.position;
-            dir.y = 0f;
-            if (dir.sqrMagnitude > 0.001f)
-                transform.rotation = Quaternion.LookRotation(-dir);
+            if (wsClient == null) return;
+            string provider = _providers[_providerIndex];
+            string[] models = _providerModels[provider];
+            string model = models[_modelIndex % models.Length];
+
+            string json = $"{{\"type\":\"update_settings\",\"provider\":\"{provider}\",\"model\":\"{model}\",\"thinkingEffort\":{_thinkingEffort:F2},\"voiceSpeed\":{_voiceSpeed:F2}}}";
+            wsClient.Send(json);
         }
+
+        public void OnSettingsAck(SettingsAckMessage msg)
+        {
+            if (msg == null) return;
+            _thinkingEffort = msg.thinkingEffort;
+            _voiceSpeed = msg.voiceSpeed;
+            RefreshSettingsLabels();
+        }
+
+        // ── Terminal Log Forwarding ────────────────────────────────────────
+
+        public void OnLogStream(LogStreamMessage msg)
+        {
+            if (msg == null || string.IsNullOrEmpty(msg.text)) return;
+
+            string color = msg.stream == "stderr" ? "#FF8888" : "#D1FAE5";
+            foreach (var rawLine in msg.text.Split('\n'))
+            {
+                string line = rawLine.TrimEnd('\r');
+                if (string.IsNullOrEmpty(line)) continue;
+                string c = line.StartsWith("$ ") ? "#38BDF8" : color;
+                _logLines.Add($"<color={c}>{Sanitize(line)}</color>");
+                if (_logLines.Count > MaxLogLines)
+                    _logLines.RemoveAt(0);
+            }
+
+            if (terminalLogText != null)
+            {
+                terminalLogText.text = string.Join("\n", _logLines);
+            }
+        }
+
+        public void RequestGitStatus()
+        {
+            wsClient?.Send("{\"type\":\"command\",\"action\":\"run_shell\",\"payload\":{\"command\":\"git status --short --branch && git log -n 3 --oneline\"}}");
+            ShowTerminalLogSubmenu();
+        }
+
+        public void ClearTerminalLogs()
+        {
+            _logLines.Clear();
+            if (terminalLogText != null)
+                terminalLogText.text = "<color=#64748B>Terminal logs cleared.</color>";
+        }
+
+        private static string Sanitize(string s) =>
+            s?.Replace("<", "\u003C").Replace(">", "\u003E") ?? string.Empty;
     }
 }

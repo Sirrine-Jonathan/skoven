@@ -17,25 +17,54 @@ namespace Skoven.Network
 
         // ── Events — subscribe in the Inspector or from other components ──
 
-        public UnityEvent<HandshakeAckMessage> onHandshakeAck;
-        public UnityEvent<TranscriptAckMessage> onTranscriptAck;
-        public UnityEvent<AgentUpdateMessage> onAgentUpdate;
-        public UnityEvent<PlanReadyMessage> onPlanReady;
-        public UnityEvent<DiffReadyMessage> onDiffReady;
-        public UnityEvent<VerifyResultMessage> onVerifyResult;
-        public UnityEvent<CommitReadyMessage> onCommitReady;
-        public UnityEvent<PrReadyMessage> onPrReady;
-        public UnityEvent<AgentCompleteMessage> onAgentComplete;
-        public UnityEvent<AgentErrorMessage> onAgentError;
-        public UnityEvent<SessionStateMessage> onSessionState;
-        public UnityEvent<SpeechMessage> onSpeech;
+        public UnityEvent<HandshakeAckMessage> onHandshakeAck = new();
+        public UnityEvent<PartialTranscriptMessage> onPartialTranscript = new();
+        public UnityEvent<TranscriptAckMessage> onTranscriptAck = new();
+        public UnityEvent<OrbStateMessage> onOrbState = new();
+        public UnityEvent<AgentUpdateMessage> onAgentUpdate = new();
+        public UnityEvent<PlanReadyMessage> onPlanReady = new();
+        public UnityEvent<DiffReadyMessage> onDiffReady = new();
+        public UnityEvent<VerifyResultMessage> onVerifyResult = new();
+        public UnityEvent<CommitReadyMessage> onCommitReady = new();
+        public UnityEvent<PrReadyMessage> onPrReady = new();
+        public UnityEvent<AgentCompleteMessage> onAgentComplete = new();
+        public UnityEvent<AgentErrorMessage> onAgentError = new();
+        public UnityEvent<SessionStateMessage> onSessionState = new();
+        public UnityEvent<SpeechMessage> onSpeech = new();
+        public UnityEvent<PresentDocumentMessage> onPresentDocument = new();
+        public UnityEvent<AskQuestionMessage> onAskQuestion = new();
+        public UnityEvent<SubAgentSpawnMessage> onSubAgentSpawn = new();
+        public UnityEvent<SubAgentUpdateMessage> onSubAgentUpdate = new();
+        public UnityEvent<SubAgentDismissMessage> onSubAgentDismiss = new();
+        public UnityEvent<LogStreamMessage> onLogStream = new();
+        public UnityEvent<SettingsAckMessage> onSettingsAck = new();
 
         private void Awake()
         {
             if (wsClient == null)
                 wsClient = FindFirstObjectByType<WebSocketClient>();
 
-            wsClient.OnMessageReceived += Route;
+            if (wsClient != null)
+                wsClient.OnMessageReceived += Route;
+            else
+                Debug.LogWarning("[MessageRouter] WebSocketClient not found in Awake; will retry in Start.");
+        }
+
+        private void Start()
+        {
+            if (wsClient == null)
+            {
+                wsClient = FindFirstObjectByType<WebSocketClient>();
+                if (wsClient != null)
+                {
+                    wsClient.OnMessageReceived -= Route;
+                    wsClient.OnMessageReceived += Route;
+                }
+                else
+                {
+                    Debug.LogError("[MessageRouter] WebSocketClient not found in scene. Message routing will not function.");
+                }
+            }
         }
 
         private void OnDestroy()
@@ -58,8 +87,14 @@ namespace Skoven.Network
                     case "handshake_ack":
                         onHandshakeAck?.Invoke(JsonConvert.DeserializeObject<HandshakeAckMessage>(json));
                         break;
+                    case "partial_transcript":
+                        onPartialTranscript?.Invoke(JsonConvert.DeserializeObject<PartialTranscriptMessage>(json));
+                        break;
                     case "transcript_ack":
                         onTranscriptAck?.Invoke(JsonConvert.DeserializeObject<TranscriptAckMessage>(json));
+                        break;
+                    case "orb_state":
+                        onOrbState?.Invoke(JsonConvert.DeserializeObject<OrbStateMessage>(json));
                         break;
                     case "agent_update":
                         onAgentUpdate?.Invoke(JsonConvert.DeserializeObject<AgentUpdateMessage>(json));
@@ -90,6 +125,27 @@ namespace Skoven.Network
                         break;
                     case "speech":
                         onSpeech?.Invoke(JsonConvert.DeserializeObject<SpeechMessage>(json));
+                        break;
+                    case "present_document":
+                        onPresentDocument?.Invoke(JsonConvert.DeserializeObject<PresentDocumentMessage>(json));
+                        break;
+                    case "ask_question":
+                        onAskQuestion?.Invoke(JsonConvert.DeserializeObject<AskQuestionMessage>(json));
+                        break;
+                    case "subagent_spawn":
+                        onSubAgentSpawn?.Invoke(JsonConvert.DeserializeObject<SubAgentSpawnMessage>(json));
+                        break;
+                    case "subagent_update":
+                        onSubAgentUpdate?.Invoke(JsonConvert.DeserializeObject<SubAgentUpdateMessage>(json));
+                        break;
+                    case "subagent_dismiss":
+                        onSubAgentDismiss?.Invoke(JsonConvert.DeserializeObject<SubAgentDismissMessage>(json));
+                        break;
+                    case "log_stream":
+                        onLogStream?.Invoke(JsonConvert.DeserializeObject<LogStreamMessage>(json));
+                        break;
+                    case "settings_ack":
+                        onSettingsAck?.Invoke(JsonConvert.DeserializeObject<SettingsAckMessage>(json));
                         break;
                     default:
                         Debug.LogWarning($"[Skoven] Unknown message type: {type}");
@@ -126,10 +182,25 @@ namespace Skoven.Network
     }
 
     [Serializable]
+    public class PartialTranscriptMessage
+    {
+        public string type;
+        public string text;
+    }
+
+    [Serializable]
     public class TranscriptAckMessage
     {
         public string type;
         public string text;
+    }
+
+    [Serializable]
+    public class OrbStateMessage
+    {
+        public string type;
+        public string state;
+        public string statusText;
     }
 
     [Serializable]
@@ -248,5 +319,69 @@ namespace Skoven.Network
         public string type;
         public string text;
         public string priority;
+        public string audioUrl;
+    }
+
+    [Serializable]
+    public class PresentDocumentMessage
+    {
+        public string type;
+        public string docId;
+        public string title;
+        public string markdown;
+    }
+
+    [Serializable]
+    public class AskQuestionMessage
+    {
+        public string type;
+        public string questionId;
+        public string prompt;
+        public string[] options;
+    }
+
+    [Serializable]
+    public class SubAgentSpawnMessage
+    {
+        public string type;
+        public string agentId;
+        public string name;
+        public string role;
+        public string task;
+    }
+
+    [Serializable]
+    public class SubAgentUpdateMessage
+    {
+        public string type;
+        public string agentId;
+        public string statusText;
+        public string thoughtText;
+        public string state;
+    }
+
+    [Serializable]
+    public class SubAgentDismissMessage
+    {
+        public string type;
+        public string agentId;
+    }
+
+    [Serializable]
+    public class LogStreamMessage
+    {
+        public string type;
+        public string stream;
+        public string text;
+    }
+
+    [Serializable]
+    public class SettingsAckMessage
+    {
+        public string type;
+        public string provider;
+        public string model;
+        public float thinkingEffort;
+        public float voiceSpeed;
     }
 }
